@@ -1,6 +1,7 @@
-// Automatic group-stage scheduling (pure; Africa/Cairo wall-clock times).
+// Automatic group & knockout scheduling (pure; Africa/Cairo wall-clock times).
 // Defaults: matches start 4:45 pm, every match lasts 10 min, 5 min spare between two matches,
 // and the last match must be finished by 7:30 pm  =>  a new match every 15 minutes, 11 matches per day.
+import { isByeMatch } from './tournament';
 
 export interface ScheduleOptions {
   startDate: string;                 // 'YYYY-MM-DD' – first day that may be used (a Cairo calendar date)
@@ -306,5 +307,142 @@ export function scheduleFixtures(
       out.push({ id: f.id, ...slots[idx] });
     }
   }
+  return out;
+}
+
+export type KnockoutScheduleStage =
+  | 'round_of_64'
+  | 'round_of_32'
+  | 'round_of_16'
+  | 'quarter_final'
+  | 'semi_final'
+  | 'third_place'
+  | 'final';
+
+export interface KnockoutMatchInput {
+  id: string;
+  stage: KnockoutScheduleStage;
+  bracketOrder: number | null;
+  homeTeamId: string | null;
+  awayTeamId: string | null;
+  winnerTeamId: string | null;
+  scheduledAt: string | null;
+  status: string;
+}
+
+const KNOCKOUT_ROUND_GROUPS: KnockoutScheduleStage[][] = [
+  ['round_of_64'],
+  ['round_of_32'],
+  ['round_of_16'],
+  ['quarter_final'],
+  ['semi_final'],
+  ['third_place', 'final'],
+];
+
+export function nextPlayDateAfter(dateStr: string, days: ScheduleOptions['days']): string {
+  if (days === 'sundays') return nextSunday(dateStr);
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Schedules knockout matches round-by-round (skipping BYE matches), ensuring
+ * each subsequent knockout round starts on a later play day (e.g. next Sunday)
+ * than the previous round, and keeping the third-place match before the final.
+ */
+export function scheduleKnockoutRounds(
+  matches: readonly KnockoutMatchInput[],
+  o: ScheduleOptions,
+  options: {
+    onlyUnscheduled?: boolean;
+    targetStage?: 'all' | KnockoutScheduleStage;
+    rules?: readonly TeamScheduleRule[];
+    randomize?: boolean;
+  } = {},
+): Array<Assigned & { stage: KnockoutScheduleStage }> {
+  const {
+    onlyUnscheduled = true,
+    targetStage = 'all',
+    rules = [],
+    randomize = false,
+  } = options;
+
+  const out: Array<Assigned & { stage: KnockoutScheduleStage }> = [];
+  let prevRoundMaxDate: string | null = null;
+
+  for (const stagesInRound of KNOCKOUT_ROUND_GROUPS) {
+    const roundAll = matches.filter(
+      (m) =>
+        stagesInRound.includes(m.stage) &&
+        !isByeMatch({
+          stage: m.stage,
+          home_team_id: m.homeTeamId,
+          away_team_id: m.awayTeamId,
+          winner_team_id: m.winnerTeamId,
+        }),
+    );
+    if (!roundAll.length) continue;
+
+    let roundStart = o.startDate;
+    if (prevRoundMaxDate && roundStart <= prevRoundMaxDate) {
+      roundStart = nextPlayDateAfter(prevRoundMaxDate, o.days);
+    }
+
+    const toSchedule = roundAll
+      .filter(
+        (m) =>
+          (m.status === 'scheduled' || m.status === 'postponed') &&
+          (!onlyUnscheduled || !m.scheduledAt) &&
+          (targetStage === 'all' || m.stage === targetStage),
+      )
+      .sort(
+        (a, b) =>
+          (a.stage === 'final' ? 1 : 0) - (b.stage === 'final' ? 1 : 0) ||
+          (a.bracketOrder ?? Number.MAX_SAFE_INTEGER) - (b.bracketOrder ?? Number.MAX_SAFE_INTEGER) ||
+          a.id.localeCompare(b.id),
+      );
+
+    let roundMaxDate: string | null = null;
+
+    if (toSchedule.length > 0) {
+      const roundOpts: ScheduleOptions = { ...o, startDate: roundStart };
+      const isFinalsGroup = stagesInRound.includes('final');
+      const stageMap = new Map(toSchedule.map((m) => [m.id, m.stage]));
+      const assigned = scheduleFixtures(
+        toSchedule.map((m) => ({
+          id: m.id,
+          home: m.homeTeamId ?? `tbd-h-${m.id}`,
+          away: m.awayTeamId ?? `tbd-a-${m.id}`,
+        })),
+        roundOpts,
+        rules,
+        isFinalsGroup ? false : randomize,
+      );
+
+      for (const item of assigned) {
+        out.push({ ...item, stage: stageMap.get(item.id)! });
+        if (!roundMaxDate || item.date > roundMaxDate) {
+          roundMaxDate = item.date;
+        }
+      }
+    }
+
+    for (const m of roundAll) {
+      const wasScheduledHere = toSchedule.some((s) => s.id === m.id);
+      if (!wasScheduledHere && m.scheduledAt) {
+        const dt = cairoToday(new Date(m.scheduledAt));
+        if (!roundMaxDate || dt > roundMaxDate) {
+          roundMaxDate = dt;
+        }
+      }
+    }
+
+    if (roundMaxDate) {
+      prevRoundMaxDate = !prevRoundMaxDate || roundMaxDate > prevRoundMaxDate ? roundMaxDate : prevRoundMaxDate;
+    }
+  }
+
   return out;
 }

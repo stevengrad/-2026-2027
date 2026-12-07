@@ -124,4 +124,53 @@ describe('assignment', () => {
       expect(new Set(assigned.map((x) => x.iso)).size).toBe(12);
     });
   });
+
+  describe('knockout Sunday round-by-round scheduling', () => {
+    it('schedules each knockout round on consecutive Sundays, skips BYEs, and puts 3rd place before final', () => {
+      const matches: S.KnockoutMatchInput[] = [
+        // Round of 16: 1 BYE + 7 real matches
+        { id: 'r16-1', stage: 'round_of_16', bracketOrder: 1, homeTeamId: 't1', awayTeamId: null, winnerTeamId: 't1', scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-2', stage: 'round_of_16', bracketOrder: 2, homeTeamId: 't8', awayTeamId: 't9', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-3', stage: 'round_of_16', bracketOrder: 3, homeTeamId: 't4', awayTeamId: 't13', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-4', stage: 'round_of_16', bracketOrder: 4, homeTeamId: 't5', awayTeamId: 't12', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-5', stage: 'round_of_16', bracketOrder: 5, homeTeamId: 't2', awayTeamId: 't15', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-6', stage: 'round_of_16', bracketOrder: 6, homeTeamId: 't7', awayTeamId: 't10', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-7', stage: 'round_of_16', bracketOrder: 7, homeTeamId: 't3', awayTeamId: 't14', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'r16-8', stage: 'round_of_16', bracketOrder: 8, homeTeamId: 't6', awayTeamId: 't11', winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        // Quarter-finals (4 matches, one pre-filled by BYE)
+        { id: 'qf-1', stage: 'quarter_final', bracketOrder: 1, homeTeamId: 't1', awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'qf-2', stage: 'quarter_final', bracketOrder: 2, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'qf-3', stage: 'quarter_final', bracketOrder: 3, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'qf-4', stage: 'quarter_final', bracketOrder: 4, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        // Semi-finals
+        { id: 'sf-1', stage: 'semi_final', bracketOrder: 1, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: 'sf-2', stage: 'semi_final', bracketOrder: 2, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        // Final & 3rd place
+        { id: 'fin', stage: 'final', bracketOrder: 1, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+        { id: '3rd', stage: 'third_place', bracketOrder: null, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+      ];
+
+      const plan = S.scheduleKnockoutRounds(matches, base);
+      expect(plan.some((p) => p.id === 'r16-1')).toBe(false); // BYE skipped
+      expect(plan).toHaveLength(15);
+
+      const byId = new Map(plan.map((p) => [p.id, p]));
+      expect(byId.get('r16-2')!.date).toBe('2026-11-15');
+      expect(byId.get('qf-1')!.date).toBe('2026-11-22');
+      expect(byId.get('sf-1')!.date).toBe('2026-11-29');
+      expect(byId.get('3rd')!.date).toBe('2026-12-06');
+      expect(byId.get('fin')!.date).toBe('2026-12-06');
+      expect(byId.get('3rd')!.time < byId.get('fin')!.time).toBe(true);
+    });
+
+    it('advances past already-scheduled earlier rounds when scheduling remaining rounds', () => {
+      const matches: S.KnockoutMatchInput[] = [
+        { id: 'qf-1', stage: 'quarter_final', bracketOrder: 1, homeTeamId: 't1', awayTeamId: 't2', winnerTeamId: null, scheduledAt: '2026-11-15T14:45:00.000Z', status: 'scheduled' },
+        { id: 'sf-1', stage: 'semi_final', bracketOrder: 1, homeTeamId: null, awayTeamId: null, winnerTeamId: null, scheduledAt: null, status: 'scheduled' },
+      ];
+      const plan = S.scheduleKnockoutRounds(matches, base, { onlyUnscheduled: true });
+      expect(plan).toHaveLength(1);
+      expect(plan[0]).toMatchObject({ id: 'sf-1', date: '2026-11-22', time: '16:45' });
+    });
+  });
 });

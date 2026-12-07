@@ -7,6 +7,14 @@ import { SaintAvatar } from '../../components/ui/SaintAvatar';
 import { STAGE_LABEL, type Stage } from '../../lib/types';
 import { num } from '../../lib/format';
 import { isByeMatch } from '../../lib/tournament';
+import {
+  KnockoutSchedulePanel,
+  applyKnockoutPlan,
+  buildKnockoutPlan,
+  initialKnockoutSched,
+  knockoutRangeLabel,
+  type KnockoutSchedState,
+} from './KnockoutScheduler';
 
 type TargetSize = 2 | 4 | 8 | 16 | 32 | 64;
 const TARGETS: Array<{ value: TargetSize; label: string }> = [
@@ -62,6 +70,7 @@ export default function AdminKnockout() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [showResetConfirmation, setShowResetConfirmation] = useState(false);
+  const [sched, setSched] = useState<KnockoutSchedState>(initialKnockoutSched);
   const queryClient = useQueryClient();
 
   const { data: existing, isLoading: existingLoading, refetch } = useQuery({
@@ -125,7 +134,25 @@ export default function AdminKnockout() {
     try {
       const result = await callFunction<{ ok: boolean; matchesCreated: number }>('generate-knockout', payload('execute'));
       if (result.ok) {
-        setSuccess(`تم إنشاء شجرة الإقصائيات وجدولة ${num(result.matchesCreated)} مباراة.`);
+        let schedNote = '';
+        if (sched.auto) {
+          try {
+            const plan = await buildKnockoutPlan(sched.opts, false, sched.targetStage);
+            if (plan.length) {
+              const scheduledCount = await applyKnockoutPlan(plan);
+              schedNote = ` وتمت جدولة ${num(scheduledCount)} مباراة ${knockoutRangeLabel(plan)}.`;
+            }
+          } catch (se: unknown) {
+            const msg =
+              se && typeof se === 'object' && 'message' in se && typeof (se as { message: unknown }).message === 'string'
+                ? (se as { message: string }).message
+                : se instanceof Error
+                  ? se.message
+                  : 'خطأ غير معروف';
+            setError(`تم إنشاء الشجرة لكن تعذّرت الجدولة التلقائية: ${msg}. يمكنك إعادة المحاولة من قسم «الجدولة التلقائية» أدناه.`);
+          }
+        }
+        setSuccess(`تم إنشاء شجرة الإقصائيات (${num(result.matchesCreated)} مباراة)${schedNote}`);
         setPreview(null);
         await refetch();
         await queryClient.invalidateQueries({ queryKey: ['public_matches'] });
@@ -289,6 +316,8 @@ export default function AdminKnockout() {
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{preview.firstRoundMatches.map((match) => <div key={match.matchNumber} className={`card !p-3 text-xs ${match.isBye ? 'border-gold/45 bg-gold/10' : ''}`}><div className="mb-2 flex justify-between text-ivory/60"><span>مباراة #{num(match.matchNumber)}</span><span>{match.isBye ? 'تأهل مباشر (BYE)' : STAGE_LABEL[match.stage]}</span></div><div className="space-y-2"><p><b className="text-gold">#{num(match.seedA)}</b> {match.homeTeam?.saintName ?? 'تأهل مباشر (BYE)'}</p><div className="h-px bg-ivory/10" /><p>{match.awayTeam ? <><b className="text-gold">#{num(match.seedB)}</b> {match.awayTeam.saintName}</> : <span className="text-gold">تأهل مباشر تلقائياً للدور التالي (BYE)</span>}</p></div></div>)}</div>
       </section>
     </>}
+
+    <KnockoutSchedulePanel state={sched} onChange={setSched} hasMatches={hasExisting} />
 
     <section className="panel p-5 sm:p-6"><h2 className="font-heading text-lg font-bold">شجرة الإقصائيات الحالية ({num(existing?.length ?? 0)})</h2>
       {existingLoading ? <Skeleton className="mt-4 h-36" /> : !existing?.length ? <div className="mt-4"><Empty>لم تُنشأ أي مباريات إقصائية بعد.</Empty></div> : <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{existing.map((match) => {
