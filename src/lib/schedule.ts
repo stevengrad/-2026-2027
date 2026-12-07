@@ -440,7 +440,8 @@ export function scheduleKnockoutRounds(
     }
 
     if (roundMaxDate) {
-      prevRoundMaxDate = !prevRoundMaxDate || roundMaxDate > prevRoundMaxDate ? roundMaxDate : prevRoundMaxDate;
+      const candidates = [prevRoundMaxDate, roundMaxDate].filter((d): d is string => Boolean(d)).sort();
+      prevRoundMaxDate = candidates[candidates.length - 1] ?? null;
     }
   }
 
