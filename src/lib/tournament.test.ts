@@ -213,6 +213,60 @@ describe('knockout qualification with withdrawals, 3-vs-4 fairness, 4th-place in
     expect(T.isByeMatch({ stage: 'round_of_16', home_team_id: 't1', away_team_id: 't2', winner_team_id: 't1' })).toBe(false);
     expect(T.isByeMatch({ stage: 'quarter_final', home_team_id: 't1', away_team_id: null, winner_team_id: null })).toBe(false);
   });
+
+  it('never pairs two teams from the same group in the first knockout round when avoidable', () => {
+    // Construct 4 groups of 4 (16 teams) where group 1 has #1, #5, #9, #16 so standard [1,16] would clash.
+    const standings: T.GroupStandingInput[] = [
+      makeTeam('g1_1', 'g1', 'G1', 9, 9, 9, 3),
+      makeTeam('g2_1', 'g2', 'G2', 9, 7, 7, 3),
+      makeTeam('g3_1', 'g3', 'G3', 9, 6, 6, 3),
+      makeTeam('g4_1', 'g4', 'G4', 9, 5, 5, 3),
+
+      makeTeam('g1_2', 'g1', 'G1', 6, 4, 5, 3),
+      makeTeam('g2_2', 'g2', 'G2', 6, 3, 4, 3),
+      makeTeam('g3_2', 'g3', 'G3', 6, 2, 4, 3),
+      makeTeam('g4_2', 'g4', 'G4', 6, 1, 3, 3),
+
+      makeTeam('g1_3', 'g1', 'G1', 3, 0, 3, 3),
+      makeTeam('g2_3', 'g2', 'G2', 3, -1, 2, 3),
+      makeTeam('g3_3', 'g3', 'G3', 3, -2, 2, 3),
+      makeTeam('g4_3', 'g4', 'G4', 3, -3, 1, 3),
+
+      makeTeam('g4_4', 'g4', 'G4', 1, -4, 1, 3),
+      makeTeam('g3_4', 'g3', 'G3', 1, -5, 1, 3),
+      makeTeam('g2_4', 'g2', 'G2', 1, -6, 1, 3),
+      makeTeam('g1_4', 'g1', 'G1', 0, -9, 0, 3),
+    ];
+
+    const res16 = T.buildKnockoutBracket({ standings, targetSize: 16 });
+    expect(res16.ok).toBe(true);
+    if (res16.ok) {
+      for (const m of res16.firstRoundMatches) {
+        if (m.homeTeam && m.awayTeam) {
+          expect(m.homeTeam.groupId).not.toBe(m.awayTeam.groupId);
+        }
+      }
+      // Every seed 1..16 appears exactly once across the 8 matches
+      const allSeeds = res16.firstRoundMatches.flatMap((m) => [m.homeTeam!.seed, m.awayTeam!.seed]).sort((a, b) => a - b);
+      expect(allSeeds).toEqual(Array.from({ length: 16 }, (_, i) => i + 1));
+    }
+
+    // Also test QF (8 teams: top 2 per group -> seed 1 is g1_1, seed 8 is g4_2, wait if g1_2 is seed 8 -> clashes with #1)
+    const standingsQfClash = standings.map((t) => {
+      if (t.id === 'g1_2') return { ...t, pts: 4, gd: 0, gf: 2 }; // becomes #8
+      if (t.id === 'g4_2') return { ...t, pts: 6, gd: 3, gf: 5 };
+      return t;
+    });
+    const res8 = T.buildKnockoutBracket({ standings: standingsQfClash, targetSize: 8 });
+    expect(res8.ok).toBe(true);
+    if (res8.ok) {
+      for (const m of res8.firstRoundMatches) {
+        if (m.homeTeam && m.awayTeam) {
+          expect(m.homeTeam.groupId).not.toBe(m.awayTeam.groupId);
+        }
+      }
+    }
+  });
 });
 
 describe('scorers', () => {

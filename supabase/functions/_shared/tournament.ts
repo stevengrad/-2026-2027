@@ -332,6 +332,100 @@ function rankTiedStandingTeams(
   return ranked;
 }
 
+function minCostAssignment(cost: number[][]): number[] {
+  const n = cost.length;
+  const u = new Array<number>(n + 1).fill(0);
+  const v = new Array<number>(n + 1).fill(0);
+  const p = new Array<number>(n + 1).fill(0);
+  const way = new Array<number>(n + 1).fill(0);
+
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array<number>(n + 1).fill(Infinity);
+    const used = new Array<boolean>(n + 1).fill(false);
+
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+
+      for (let j = 1; j <= n; j++) {
+        if (used[j]) continue;
+        const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const result = new Array<number>(n).fill(0);
+  for (let j = 1; j <= n; j++) {
+    if (p[j] > 0) result[p[j] - 1] = j - 1;
+  }
+  return result;
+}
+
+function avoidSameGroupFirstRound(matches: FirstRoundMatchPreview[]): FirstRoundMatchPreview[] {
+  const activeIndices: number[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    if (!matches[i].isBye && matches[i].homeTeam && matches[i].awayTeam) {
+      activeIndices.push(i);
+    }
+  }
+  if (activeIndices.length < 2) return matches;
+
+  const hasConflict = activeIndices.some((idx) => matches[idx].homeTeam!.groupId === matches[idx].awayTeam!.groupId);
+  if (!hasConflict) return matches;
+
+  const homes = activeIndices.map((idx) => matches[idx].homeTeam!);
+  const aways = activeIndices.map((idx) => ({ team: matches[idx].awayTeam!, seed: matches[idx].seedB }));
+
+  const cost = homes.map((home, i) =>
+    aways.map((away, j) => {
+      const sameGroupPenalty = home.groupId === away.team.groupId ? 1_000_000 : 0;
+      const movedPenalty = i === j ? 0 : 1_000;
+      const seedDelta = Math.abs(away.seed - aways[i].seed);
+      return sameGroupPenalty + movedPenalty + seedDelta;
+    }),
+  );
+
+  const assignment = minCostAssignment(cost);
+  const updated = [...matches];
+  activeIndices.forEach((matchIdx, i) => {
+    const picked = aways[assignment[i]];
+    updated[matchIdx] = {
+      ...updated[matchIdx],
+      seedB: picked.seed,
+      awayTeam: picked.team,
+    };
+  });
+  return updated;
+}
+
 export function buildKnockoutBracket(params: {
   standings: readonly GroupStandingInput[];
   targetSize: TargetBracketSize;
@@ -431,7 +525,7 @@ export function buildKnockoutBracket(params: {
   const pairings = bracketPairings(qualifiedTeams.length);
   const stages = stagesForTargetSize(targetSize);
   const teamBySeed = new Map(qualifiedTeams.map((team) => [team.seed, team]));
-  const firstRoundMatches: FirstRoundMatchPreview[] = pairings.pairs.map(([seedA, seedB], index) => {
+  const rawFirstRoundMatches: FirstRoundMatchPreview[] = pairings.pairs.map(([seedA, seedB], index) => {
     const homeTeam = teamBySeed.get(seedA) ?? null;
     const awayTeam = teamBySeed.get(seedB) ?? null;
     const byeWinner = (homeTeam && !awayTeam) ? homeTeam : (!homeTeam && awayTeam) ? awayTeam : null;
@@ -446,6 +540,7 @@ export function buildKnockoutBracket(params: {
       winnerTeamId: byeWinner?.id ?? null,
     };
   });
+  const firstRoundMatches = avoidSameGroupFirstRound(rawFirstRoundMatches);
 
   return {
     ok: true as const,
