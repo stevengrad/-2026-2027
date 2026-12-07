@@ -14,6 +14,7 @@ export interface PublicMatch {
 export interface Standing {
   group_name: string; group_id: string; team_id: string; saint_name_ar: string; portrait_path: string | null;
   played: number; won: number; drawn: number; lost: number; gf: number; ga: number; gd: number; pts: number; position: number;
+  is_withdrawn?: boolean;
 }
 export interface Scorer { player_id: string; full_name_ar: string; team_id: string; saint_name_ar: string; portrait_path: string | null; goals: number; rank: number }
 export interface MatchEvent { id: string; match_id: string; team_id: string; event_type: 'goal' | 'yellow_card' | 'red_card'; is_own_goal: boolean; event_minute: number | null; player_name: string | null }

@@ -3,6 +3,7 @@ import { Award, Crown, Medal, Trophy } from 'lucide-react';
 import { SaintAvatar } from '../ui/SaintAvatar';
 import { num } from '../../lib/format';
 import { getMatchPlacements, type FinalPlacement } from '../../lib/placements';
+import { isByeMatch } from '../../lib/tournament';
 import type { PublicMatch } from '../../lib/types';
 
 const PLACEMENT_STYLE: Record<FinalPlacement, { label: string; title: string; className: string; Icon: typeof Trophy }> = {
@@ -69,6 +70,7 @@ export function BracketMatch({ m, homePlaceholder, awayPlaceholder }: {
   awayPlaceholder?: string;
 }) {
   const done = m.status === 'completed';
+  const bye = isByeMatch(m);
   const placements = getMatchPlacements(m);
   return (
     <Link
@@ -77,7 +79,7 @@ export function BracketMatch({ m, homePlaceholder, awayPlaceholder }: {
     >
       <Row
         name={m.home_saint}
-        placeholder={homePlaceholder}
+        placeholder={bye && !m.home_team_id ? 'تأهل مباشر (BYE)' : homePlaceholder}
         portrait={m.home_portrait}
         score={done ? m.home_score : null}
         pens={m.decision === 'penalties' ? m.home_pens : null}
@@ -87,7 +89,7 @@ export function BracketMatch({ m, homePlaceholder, awayPlaceholder }: {
       <div className="h-px bg-ivory/10" />
       <Row
         name={m.away_saint}
-        placeholder={awayPlaceholder}
+        placeholder={bye && !m.away_team_id ? 'تأهل مباشر (BYE)' : awayPlaceholder}
         portrait={m.away_portrait}
         score={done ? m.away_score : null}
         pens={m.decision === 'penalties' ? m.away_pens : null}

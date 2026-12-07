@@ -4,6 +4,7 @@ import { SaintFrame } from '../components/ui/SaintFrame';
 import { Empty, ErrorNote, Skeleton } from '../components/ui/States';
 import { useMatchEvents, usePublicMatches, useRoster } from '../hooks/useTournament';
 import { dayLabel, num, timeLabel } from '../lib/format';
+import { isByeMatch } from '../lib/tournament';
 import { STAGE_LABEL, STATUS_LABEL, type MatchEvent } from '../lib/types';
 
 function EventLine({ e }: { e: MatchEvent }) {
@@ -25,18 +26,19 @@ export default function MatchDetails() {
   if (isError) return <div className="mx-auto max-w-4xl p-6"><ErrorNote /></div>;
   if (!m) return <div className="mx-auto max-w-xl p-10"><Empty>لم يتم العثور على هذه المباراة.</Empty></div>;
   const done = m.status === 'completed' || m.status === 'live';
+  const bye = isByeMatch(m);
   const events = ev.data ?? [];
   return (<div className="mx-auto max-w-4xl space-y-6 px-4 py-8">
     <Link to="/sunday" className="inline-flex items-center gap-1 text-gold hover:underline"><ArrowRight className="h-4 w-4" aria-hidden="true" />لوحة البطولة</Link>
     <section className="pattern-cross relative overflow-hidden rounded-3xl border border-gold/30 bg-gradient-to-b from-emerald to-midnight p-6 text-center sm:p-10">
-      <p className="text-sm text-gold">{STAGE_LABEL[m.stage]} · {STATUS_LABEL[m.status]}</p>
+      <p className="text-sm text-gold">{STAGE_LABEL[m.stage]} · {bye ? 'تأهل مباشر (BYE)' : STATUS_LABEL[m.status]}</p>
       <div className="mt-5 flex items-center justify-center gap-4 sm:gap-10">
-        <div className="flex flex-1 flex-col items-center gap-3"><SaintFrame name={m.home_saint ?? 'فريق'} path={m.home_portrait} className="w-24 sm:w-32" /><span className="font-heading">{m.home_saint ?? 'يُحدَّد لاحقاً'}</span></div>
-        <div><div className="num font-heading text-5xl text-gold sm:text-7xl" dir="ltr">{done ? `${num(m.home_score ?? 0)} - ${num(m.away_score ?? 0)}` : 'ضد'}</div>
+        <div className="flex flex-1 flex-col items-center gap-3"><SaintFrame name={m.home_saint ?? 'فريق'} path={m.home_portrait} className="w-24 sm:w-32" /><span className="font-heading">{m.home_saint ?? (bye ? 'تأهل مباشر (BYE)' : 'يُحدَّد لاحقاً')}</span></div>
+        <div><div className="num font-heading text-5xl text-gold sm:text-7xl" dir="ltr">{done ? `${num(m.home_score ?? 0)} - ${num(m.away_score ?? 0)}` : bye ? 'BYE' : 'ضد'}</div>
           {m.decision === 'penalties' && <div className="num mt-1 text-sm text-ivory/70" dir="ltr">ركلات الترجيح {num(m.home_pens ?? 0)} - {num(m.away_pens ?? 0)}</div>}
           {m.decision === 'extra_time' && <div className="mt-1 text-sm text-ivory/70">بعد وقت إضافي</div>}</div>
-        <div className="flex flex-1 flex-col items-center gap-3"><SaintFrame name={m.away_saint ?? 'فريق'} path={m.away_portrait} className="w-24 sm:w-32" /><span className="font-heading">{m.away_saint ?? 'يُحدَّد لاحقاً'}</span></div></div>
-      <p className="mt-6 text-ivory/80">{m.scheduled_at ? `${dayLabel(m.scheduled_at)} — ${timeLabel(m.scheduled_at)}` : 'الموعد لم يُحدَّد بعد'}</p>
+        <div className="flex flex-1 flex-col items-center gap-3"><SaintFrame name={m.away_saint ?? 'فريق'} path={m.away_portrait} className="w-24 sm:w-32" /><span className="font-heading">{m.away_saint ?? (bye ? 'تأهل مباشر (BYE)' : 'يُحدَّد لاحقاً')}</span></div></div>
+      <p className="mt-6 text-ivory/80">{bye ? 'تأهل الفريق مباشرة إلى الدور التالي لعدم اكتمال عدد الفرق.' : m.scheduled_at ? `${dayLabel(m.scheduled_at)} — ${timeLabel(m.scheduled_at)}` : 'الموعد لم يُحدَّد بعد'}</p>
     </section>
     {m.score_discrepancy && <p role="status" className="flex items-center gap-2 rounded-2xl border border-gold/40 bg-gold/10 p-3 text-sm"><AlertTriangle className="h-5 w-5 shrink-0 text-gold" aria-hidden="true" />النتيجة المعلنة تختلف عن عدد الأهداف المسجَّلة، وتجري مراجعتها من الإدارة.</p>}
     <section><h2 className="h-section mb-3">أحداث المباراة</h2>{ev.isError ? <ErrorNote /> : events.length === 0 ? <Empty>لم تُسجَّل أحداث لهذه المباراة بعد.</Empty> :

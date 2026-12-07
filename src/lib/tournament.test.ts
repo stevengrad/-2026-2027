@@ -79,6 +79,140 @@ describe('cross-group normalized comparison and bracket seeding metrics', () => 
     expect(T.normalizedPerformanceKey({ pts: 2, gd: 0, gf: 4, yellowCards: 2, redCards: 0, played: 2 }))
       .toBe(T.normalizedPerformanceKey({ pts: 3, gd: 0, gf: 6, yellowCards: 3, redCards: 0, played: 3 }));
   });
+  it('computes points percentage and per-match rates accurately', () => {
+    expect(T.pointsPercentage(4, 2)).toBe(66.7);
+    expect(T.pointsPercentage(6, 3)).toBe(66.7);
+    expect(T.pointsPercentage(3, 2)).toBe(50);
+    expect(T.pointsPercentage(3, 3)).toBe(33.3);
+    expect(T.perMatchRate(3, 2)).toBe(1.5);
+  });
+});
+
+describe('knockout qualification with withdrawals, 3-vs-4 fairness, 4th-place inclusion, and byes', () => {
+  const makeTeam = (
+    id: string,
+    groupId: string,
+    groupName: string,
+    pts: number,
+    gd: number,
+    gf: number,
+    played: number,
+    isWithdrawn = false,
+  ): T.GroupStandingInput => ({
+    id,
+    groupId,
+    groupName,
+    saintName: `فريق ${id}`,
+    portraitPath: null,
+    pts,
+    gd,
+    gf,
+    yellowCards: 0,
+    redCards: 0,
+    played,
+    isWithdrawn,
+  });
+
+  // 18 teams across 5 groups: three 4-team groups (played=3) and two 3-team groups (played=2).
+  const baseEighteen = (): T.GroupStandingInput[] => [
+    // Group 1 (4 teams)
+    makeTeam('g1_1', 'g1', 'المجموعة 1', 9, 6, 8, 3),
+    makeTeam('g1_2', 'g1', 'المجموعة 1', 6, 2, 5, 3),
+    makeTeam('g1_3', 'g1', 'المجموعة 1', 3, -1, 3, 3),
+    makeTeam('g1_4', 'g1', 'المجموعة 1', 0, -7, 1, 3),
+    // Group 2 (4 teams)
+    makeTeam('g2_1', 'g2', 'المجموعة 2', 7, 4, 6, 3),
+    makeTeam('g2_2', 'g2', 'المجموعة 2', 5, 1, 4, 3),
+    makeTeam('g2_3', 'g2', 'المجموعة 2', 4, 0, 4, 3),
+    makeTeam('g2_4', 'g2', 'المجموعة 2', 1, -5, 2, 3),
+    // Group 3 (4 teams)
+    makeTeam('g3_1', 'g3', 'المجموعة 3', 9, 5, 7, 3),
+    makeTeam('g3_2', 'g3', 'المجموعة 3', 4, 0, 3, 3),
+    makeTeam('g3_3', 'g3', 'المجموعة 3', 3, -2, 2, 3),
+    makeTeam('g3_4', 'g3', 'المجموعة 3', 1, -3, 2, 3),
+    // Group 4 (3 teams, 2 matches)
+    makeTeam('g4_1', 'g4', 'المجموعة 4', 6, 4, 5, 2),
+    makeTeam('g4_2', 'g4', 'المجموعة 4', 3, 0, 3, 2),
+    makeTeam('g4_3', 'g4', 'المجموعة 4', 0, -4, 1, 2),
+    // Group 5 (3 teams, 2 matches)
+    makeTeam('g5_1', 'g5', 'المجموعة 5', 4, 2, 4, 2),
+    makeTeam('g5_2', 'g5', 'المجموعة 5', 4, 1, 3, 2),
+    makeTeam('g5_3', 'g5', 'المجموعة 5', 0, -3, 0, 2),
+  ];
+
+  it('excludes withdrawn teams even if they finished 1st, and qualifies all 16 remaining teams including 4th place', () => {
+    const standings = baseEighteen().map((team) =>
+      team.id === 'g1_1' || team.id === 'g4_1' ? { ...team, isWithdrawn: true } : team,
+    );
+    const res = T.buildKnockoutBracket({ standings, targetSize: 16 });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.eligibleCount).toBe(16);
+    expect(res.withdrawnCount).toBe(2);
+    expect(res.qualifiedCount).toBe(16);
+    expect(res.byes).toBe(0);
+    const ids = new Set(res.qualifiedTeams.map((t) => t.id));
+    expect(ids.has('g1_1')).toBe(false);
+    expect(ids.has('g4_1')).toBe(false);
+    // All three 4th-place teams must qualify since only 16 non-withdrawn teams remain.
+    expect(ids.has('g1_4')).toBe(true);
+    expect(ids.has('g2_4')).toBe(true);
+    expect(ids.has('g3_4')).toBe(true);
+  });
+
+  it('ranks 3rd of 3-team group fairly against 3rd of 4-team group using points and goals per match', () => {
+    // 6 groups (two 4-team + four 3-team) -> 6x1st + 6x2nd + 4 best 3rds = 16.
+    const standings: T.GroupStandingInput[] = [
+      makeTeam('a1', 'a', 'A', 9, 5, 6, 3), makeTeam('a2', 'a', 'A', 6, 2, 4, 3), makeTeam('a3', 'a', 'A', 3, -1, 3, 3), makeTeam('a4', 'a', 'A', 0, -6, 1, 3),
+      makeTeam('b1', 'b', 'B', 9, 4, 5, 3), makeTeam('b2', 'b', 'B', 6, 1, 3, 3), makeTeam('b3', 'b', 'B', 3, 0, 2, 3), makeTeam('b4', 'b', 'B', 0, -5, 1, 3),
+      makeTeam('c1', 'c', 'C', 6, 3, 4, 2), makeTeam('c2', 'c', 'C', 3, 1, 2, 2), makeTeam('c3', 'c', 'C', 3, 0, 3, 2),
+      makeTeam('d1', 'd', 'D', 6, 2, 3, 2), makeTeam('d2', 'd', 'D', 3, 0, 2, 2), makeTeam('d3', 'd', 'D', 2, -1, 2, 2),
+      makeTeam('e1', 'e', 'E', 6, 2, 3, 2), makeTeam('e2', 'e', 'E', 3, 0, 2, 2), makeTeam('e3', 'e', 'E', 1, -2, 1, 2),
+      makeTeam('f1', 'f', 'F', 6, 2, 3, 2), makeTeam('f2', 'f', 'F', 3, 0, 2, 2), makeTeam('f3', 'f', 'F', 0, -3, 0, 2),
+    ];
+    const res = T.buildKnockoutBracket({ standings, targetSize: 16 });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const thirds = res.qualifiedTeams.filter((t) => t.groupPosition === 3).map((t) => t.id);
+    // c3 (3/6=50%), d3 (2/6=33.3%, gd -0.5, gf 1.0) and b3 (3/9=33.3%, gd 0) and a3 (3/9=33.3%, gd -0.33) beat e3 (1/6=16.7%) and f3 (0%).
+    expect(thirds).toEqual(['c3', 'b3', 'a3', 'd3']);
+  });
+
+  it('gives byes to #1 for 15 teams, #1-#2 for 14 teams, and #1-#3 for 13 teams in Round of 16', () => {
+    const withdrawSets: Array<{ out: string[]; expectedByes: number; expectedByeSeeds: number[] }> = [
+      { out: ['g1_4', 'g2_4', 'g3_4'], expectedByes: 1, expectedByeSeeds: [1] },
+      { out: ['g1_4', 'g2_4', 'g3_4', 'g4_3'], expectedByes: 2, expectedByeSeeds: [1, 2] },
+      { out: ['g1_4', 'g2_4', 'g3_4', 'g4_3', 'g5_3'], expectedByes: 3, expectedByeSeeds: [1, 2, 3] },
+    ];
+    for (const { out, expectedByes, expectedByeSeeds } of withdrawSets) {
+      const standings = baseEighteen().map((t) => (out.includes(t.id) ? { ...t, isWithdrawn: true } : t));
+      const res = T.buildKnockoutBracket({ standings, targetSize: 16 });
+      expect(res.ok).toBe(true);
+      if (!res.ok) continue;
+      expect(res.qualifiedCount).toBe(18 - out.length);
+      expect(res.byes).toBe(expectedByes);
+      expect(res.byeSeeds).toEqual(expectedByeSeeds);
+      const byeMatches = res.firstRoundMatches.filter((m) => m.isBye);
+      expect(byeMatches.length).toBe(expectedByes);
+      expect(byeMatches.map((m) => m.seedA).sort((a, b) => a - b)).toEqual(expectedByeSeeds);
+      for (const bm of byeMatches) {
+        expect(bm.winnerTeamId).toBe(bm.homeTeam?.id);
+        expect(bm.awayTeam).toBeNull();
+      }
+    }
+  });
+
+  it('rejects bracket size when eligible teams are <= half the target size', () => {
+    const eightTeams = baseEighteen().slice(0, 8);
+    const res = T.buildKnockoutBracket({ standings: eightTeams, targetSize: 16 });
+    expect(res).toEqual({ ok: false, error: 'target_size_too_large', eligibleCount: 8, withdrawnCount: 0 });
+  });
+
+  it('detects bye matches accurately', () => {
+    expect(T.isByeMatch({ stage: 'round_of_16', home_team_id: 't1', away_team_id: null, winner_team_id: 't1' })).toBe(true);
+    expect(T.isByeMatch({ stage: 'round_of_16', home_team_id: 't1', away_team_id: 't2', winner_team_id: 't1' })).toBe(false);
+    expect(T.isByeMatch({ stage: 'quarter_final', home_team_id: 't1', away_team_id: null, winner_team_id: null })).toBe(false);
+  });
 });
 
 describe('scorers', () => {

@@ -17,6 +17,7 @@ import { supabase, callFunction } from '../../lib/supabase';
 import { SaintAvatar } from '../../components/ui/SaintAvatar';
 import { Empty, ErrorNote, Skeleton } from '../../components/ui/States';
 import { dayLabel, num, timeLabel } from '../../lib/format';
+import { isByeMatch } from '../../lib/tournament';
 import { STAGE_LABEL, STATUS_LABEL, type Stage, type MatchStatus } from '../../lib/types';
 
 interface MatchTeamData {
@@ -528,6 +529,8 @@ export default function AdminMatches() {
           >
             <option value="all">جميع المراحل</option>
             <option value="group">دور المجموعات</option>
+            <option value="round_of_64">دور الـ٦٤</option>
+            <option value="round_of_32">دور الـ٣٢</option>
             <option value="round_of_16">دور الـ١٦</option>
             <option value="quarter_final">ربع النهائي</option>
             <option value="semi_final">نصف النهائي</option>
@@ -587,6 +590,7 @@ export default function AdminMatches() {
         <div className="space-y-4">
           {filteredMatches.map((m) => {
             const isExpanded = expandedMatchId === m.id;
+            const bye = isByeMatch(m);
             const homeSaint = Array.isArray(m.home_team?.saint) ? m.home_team?.saint[0] : m.home_team?.saint;
             const awaySaint = Array.isArray(m.away_team?.saint) ? m.away_team?.saint[0] : m.away_team?.saint;
 
@@ -618,14 +622,16 @@ export default function AdminMatches() {
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      m.status === 'live'
+                      bye
+                        ? 'bg-gold/20 text-gold'
+                        : m.status === 'live'
                         ? 'bg-danger text-white'
                         : m.status === 'completed'
                         ? 'bg-gold/20 text-gold'
                         : 'bg-ivory/10 text-ivory/70'
                     }`}
                   >
-                    {STATUS_LABEL[m.status]}
+                    {bye ? 'تأهل مباشر (BYE)' : STATUS_LABEL[m.status]}
                   </span>
                 </div>
 
@@ -656,7 +662,7 @@ export default function AdminMatches() {
                   <div className="flex flex-1 items-center gap-3">
                     <div className="flex flex-1 items-center justify-end gap-2 text-end">
                       <span className="font-heading text-sm font-semibold sm:text-base">
-                        {homeSaint?.name_ar ?? 'يُحدَّد لاحقاً'}
+                        {homeSaint?.name_ar ?? (bye ? 'تأهل مباشر (BYE)' : 'يُحدَّد لاحقاً')}
                       </span>
                       <SaintAvatar
                         name={homeSaint?.name_ar ?? 'فريق'}
@@ -667,7 +673,7 @@ export default function AdminMatches() {
 
                     <div className="min-w-[70px] text-center">
                       <div className="num font-heading text-2xl font-bold text-gold sm:text-3xl" dir="ltr">
-                        {m.home_score != null ? `${num(m.home_score)} - ${num(m.away_score ?? 0)}` : 'ضد'}
+                        {m.home_score != null ? `${num(m.home_score)} - ${num(m.away_score ?? 0)}` : bye ? 'BYE' : 'ضد'}
                       </div>
                       {m.decision === 'penalties' && m.home_pens != null && (
                         <div className="text-[11px] text-ivory/60" dir="ltr">
@@ -683,32 +689,36 @@ export default function AdminMatches() {
                         className="h-10 w-8"
                       />
                       <span className="font-heading text-sm font-semibold sm:text-base">
-                        {awaySaint?.name_ar ?? 'يُحدَّد لاحقاً'}
+                        {awaySaint?.name_ar ?? (bye ? 'تأهل مباشر (BYE)' : 'يُحدَّد لاحقاً')}
                       </span>
                     </div>
                   </div>
 
                   {/* Actions */}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      onClick={() => openScoreModal(m)}
-                      disabled={busy}
-                      className="btn-gold !min-h-8 !px-3 text-xs"
-                      title="تسجيل أو تعديل نتيجة المباراة"
-                    >
-                      <Goal className="h-3.5 w-3.5" />
-                      النتيجة
-                    </button>
+                    {!bye && (
+                      <button
+                        onClick={() => openScoreModal(m)}
+                        disabled={busy}
+                        className="btn-gold !min-h-8 !px-3 text-xs"
+                        title="تسجيل أو تعديل نتيجة المباراة"
+                      >
+                        <Goal className="h-3.5 w-3.5" />
+                        النتيجة
+                      </button>
+                    )}
 
-                    <button
-                      onClick={() => openScheduleModal(m)}
-                      disabled={busy}
-                      className="btn-ghost !min-h-8 !px-3 text-xs"
-                      title="تعديل موعد وحالة المباراة"
-                    >
-                      <Calendar className="h-3.5 w-3.5" />
-                      الموعد
-                    </button>
+                    {!bye && (
+                      <button
+                        onClick={() => openScheduleModal(m)}
+                        disabled={busy}
+                        className="btn-ghost !min-h-8 !px-3 text-xs"
+                        title="تعديل موعد وحالة المباراة"
+                      >
+                        <Calendar className="h-3.5 w-3.5" />
+                        الموعد
+                      </button>
+                    )}
 
                     {m.stage !== 'group' && (
                       <button
@@ -722,20 +732,22 @@ export default function AdminMatches() {
                       </button>
                     )}
 
-                    <button
-                      onClick={() => {
-                        setExpandedMatchId(isExpanded ? null : m.id);
-                        if (!isExpanded) {
-                          setEventTeamId(m.home_team_id ?? '');
-                        }
-                      }}
-                      className={`btn-ghost !min-h-8 !px-3 text-xs ${
-                        isExpanded ? 'bg-gold/15 text-gold' : ''
-                      }`}
-                      title="عرض وإضافة أحداث المباراة (أهداف وبطاقات)"
-                    >
-                      الأحداث ({num(m.events?.length ?? 0)})
-                    </button>
+                    {!bye && (
+                      <button
+                        onClick={() => {
+                          setExpandedMatchId(isExpanded ? null : m.id);
+                          if (!isExpanded) {
+                            setEventTeamId(m.home_team_id ?? '');
+                          }
+                        }}
+                        className={`btn-ghost !min-h-8 !px-3 text-xs ${
+                          isExpanded ? 'bg-gold/15 text-gold' : ''
+                        }`}
+                        title="عرض وإضافة أحداث المباراة (أهداف وبطاقات)"
+                      >
+                        الأحداث ({num(m.events?.length ?? 0)})
+                      </button>
+                    )}
 
                     <button
                       onClick={() => handleDeleteMatch(m)}

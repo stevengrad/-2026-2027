@@ -15,7 +15,7 @@ import { Empty } from '../components/ui/States';
 import { usePublicMatches, usePublicTeams, useScorers, useTournament, useCountdown } from '../hooks/useTournament';
 import { BRAND, MOTTO, SEASON, TAGLINE } from '../lib/brand';
 import { deadlineLabel, num } from '../lib/format';
-import { REGISTRATION_DEADLINE } from '../lib/tournament';
+import { isByeMatch, REGISTRATION_DEADLINE } from '../lib/tournament';
 
 const STEPS: [LucideIcon, string, string][] = [
   [ClipboardList, 'التسجيل', 'سجّل فريقك أو انضم كلاعب قبل إغلاق باب التسجيل'],
@@ -34,7 +34,7 @@ export default function Home() {
   const players = teams.reduce((a, x) => a + x.players_count, 0);
   const done = matches.filter((m) => m.status === 'completed');
   const goals = done.reduce((a, m) => a + (m.home_score ?? 0) + (m.away_score ?? 0), 0);
-  const upcoming = matches.filter((m) => m.status === 'scheduled' || m.status === 'live').slice(0, 3);
+  const upcoming = matches.filter((m) => !isByeMatch(m) && (m.status === 'scheduled' || m.status === 'live')).slice(0, 3);
   const recent = [...done].reverse().slice(0, 3);
   const stats: [LucideIcon, string, number][] = [[Users, 'فريق معتمد', teams.length], [Medal, 'لاعب', players], [Swords, 'مباراة أُقيمت', done.length], [Goal, 'هدف مسجَّل', goals]];
 

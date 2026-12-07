@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle,
   XCircle,
@@ -13,6 +13,8 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Ban,
+  RotateCcw,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { adminPath } from '../../lib/adminRoute';
@@ -38,6 +40,7 @@ interface AdminTeam {
   rejection_reason: string | null;
   submitted_at: string;
   approved_at: string | null;
+  is_withdrawn: boolean;
   saint: { id: string; name_ar: string; portrait_path: string | null } | null;
   players: AdminPlayer[];
 }
@@ -74,6 +77,7 @@ export default function AdminTeams({ mode = 'review' }: { mode?: 'review' | 'acc
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const queryClient = useQueryClient();
 
   // Fetch teams with full admin details
   const { data: teams, isLoading, isError, refetch } = useQuery({
@@ -83,7 +87,7 @@ export default function AdminTeams({ mode = 'review' }: { mode?: 'review' | 'acc
       const { data, error } = await supabase
         .from('teams')
         .select(`
-          id, team_number, status, source, rejection_reason, submitted_at, approved_at,
+          id, team_number, status, source, rejection_reason, submitted_at, approved_at, is_withdrawn,
           saint:saints(id, name_ar, portrait_path),
           players(id, full_name_ar, class_name_ar, source, pool_status)
         `)
@@ -244,8 +248,39 @@ export default function AdminTeams({ mode = 'review' }: { mode?: 'review' | 'acc
     }
   };
 
+  const handleToggleWithdrawn = async (team: AdminTeam) => {
+    clearMessages();
+    const nextWithdrawn = !team.is_withdrawn;
+    setBusy(true);
+    try {
+      const { error } = await supabase!.rpc('set_team_withdrawn', {
+        p_team: team.id,
+        p_withdrawn: nextWithdrawn,
+      });
+      if (error) throw error;
+      const name = team.saint?.name_ar ?? `#${num(team.team_number)}`;
+      setActionSuccess(
+        nextWithdrawn
+          ? `تم تسجيل انسحاب فريق "${name}" واستبعاده من التأهل للأدوار الإقصائية.`
+          : `تم إلغاء انسحاب فريق "${name}" وإعادته لقائمة المؤهلين للتأهل.`,
+      );
+      await Promise.all([
+        refetch(),
+        queryClient.invalidateQueries({ queryKey: ['admin_knockout_teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin_approved_teams_count'] }),
+        queryClient.invalidateQueries({ queryKey: ['public_teams'] }),
+        queryClient.invalidateQueries({ queryKey: ['public_standings'] }),
+      ]);
+    } catch (e: unknown) {
+      setActionError(describeActionError(e, 'تعذّر تحديث حالة انسحاب الفريق.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const pendingCount = (teams ?? []).filter((t) => t.status === 'pending').length;
   const approvedCount = (teams ?? []).filter((t) => t.status === 'approved').length;
+  const withdrawnCount = (teams ?? []).filter((t) => t.status === 'approved' && t.is_withdrawn).length;
   const rejectedCount = (teams ?? []).filter((t) => t.status === 'rejected').length;
 
   const filteredTeams = (teams ?? [])
@@ -297,9 +332,16 @@ export default function AdminTeams({ mode = 'review' }: { mode?: 'review' | 'acc
       {/* Filters & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         {accepted ? (
-          <p className="rounded-xl border border-gold/30 bg-gold/10 px-4 py-2 text-sm text-gold">
-            عدد الفرق المعتمدة: <b>{num(approvedCount)}</b>
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="rounded-xl border border-gold/30 bg-gold/10 px-4 py-2 text-sm text-gold">
+              عدد الفرق المعتمدة: <b>{num(approvedCount)}</b>
+            </p>
+            {withdrawnCount > 0 && (
+              <p className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-2 text-sm text-danger">
+                فرق منسحبة (مستبعدة من التأهل): <b>{num(withdrawnCount)}</b>
+              </p>
+            )}
+          </div>
         ) : (
           <div className="flex flex-wrap gap-2">
             <button
@@ -397,6 +439,11 @@ export default function AdminTeams({ mode = 'review' }: { mode?: 'review' | 'acc
                             فريق تلقائي
                           </span>
                         )}
+                        {team.is_withdrawn && (
+                          <span className="rounded-full bg-danger/20 px-2.5 py-0.5 text-xs font-semibold text-danger">
+                            منسحب (مستبعد من التأهل)
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 text-xs text-ivory/60">
                         {num(team.players.length)} لاعبين · تم التقديم:{' '}
@@ -439,6 +486,22 @@ export default function AdminTeams({ mode = 'review' }: { mode?: 'review' | 'acc
                         </button>
 
                       </>
+                    )}
+
+                    {team.status === 'approved' && (
+                      <button
+                        onClick={() => handleToggleWithdrawn(team)}
+                        disabled={busy}
+                        className={`btn-ghost !min-h-9 !px-3 text-xs ${
+                          team.is_withdrawn
+                            ? 'border-gold/40 text-gold hover:border-gold'
+                            : 'text-yellow-300 hover:border-yellow-300 hover:text-yellow-200'
+                        }`}
+                        title={team.is_withdrawn ? 'إلغاء انسحاب الفريق وإعادته للتأهل' : 'تسجيل انسحاب الفريق واستبعاده من التأهل حتى لو تأهل'}
+                      >
+                        {team.is_withdrawn ? <RotateCcw className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />}
+                        {team.is_withdrawn ? 'إلغاء الانسحاب' : 'انسحاب الفريق'}
+                      </button>
                     )}
 
                     {team.status !== 'rejected' && (

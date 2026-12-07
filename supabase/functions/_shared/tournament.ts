@@ -111,6 +111,16 @@ export function normalizedPerThree(value: number, played: number): number {
   return played > 0 ? (value * 3) / played : 0;
 }
 
+/** Points as a percentage of maximum possible points (3 per match played), 0..100. */
+export function pointsPercentage(pts: number, played: number): number {
+  return played > 0 ? Math.round((pts / (played * 3)) * 1000) / 10 : 0;
+}
+
+/** Per-match rate rounded to 2 decimals for display. */
+export function perMatchRate(value: number, played: number): number {
+  return played > 0 ? Math.round((value / played) * 100) / 100 : 0;
+}
+
 function compareRateDescending(aValue: number, aPlayed: number, bValue: number, bPlayed: number) {
   return bValue * aPlayed - aValue * bPlayed;
 }
@@ -119,6 +129,8 @@ function compareRateAscending(aValue: number, aPlayed: number, bValue: number, b
 }
 
 export function compareNormalizedPerformance(a: GroupPerformance, b: GroupPerformance): number {
+  if (a.played <= 0 && b.played > 0) return 1;
+  if (b.played <= 0 && a.played > 0) return -1;
   const ap = Math.max(1, a.played), bp = Math.max(1, b.played);
   return compareRateDescending(a.pts, ap, b.pts, bp)
     || compareRateDescending(a.gd, ap, b.gd, bp)
@@ -185,6 +197,273 @@ export function bracketPairings(qualifiedCount: number) {
   const pairs: [number, number][] = [];
   for (let i = 0; i < seeds.length; i += 2) pairs.push([seeds[i], seeds[i + 1]]);
   return { ...plan, pairs };
+}
+
+export type TargetBracketSize = 2 | 4 | 8 | 16 | 32 | 64;
+export type KnockoutStage = 'round_of_64' | 'round_of_32' | 'round_of_16' | 'quarter_final' | 'semi_final' | 'final';
+
+export interface GroupStandingInput extends GroupPerformance {
+  id: string;
+  groupId: string;
+  groupName: string;
+  saintName: string;
+  portraitPath: string | null;
+  isWithdrawn?: boolean;
+}
+
+export interface PenaltyTiebreakInput {
+  key: string;
+  rankings: Array<{ teamId: string; rank: number }>;
+}
+
+export interface QualificationTeam extends GroupStandingInput {
+  isWithdrawn: boolean;
+  seed: number;
+  qualification: string;
+  groupPosition: number;
+  normalizedPts: number;
+  pointsPct: number;
+  gdPerMatch: number;
+  gfPerMatch: number;
+}
+
+export interface TieBreakInfo {
+  key: string;
+  label: string;
+  teams: Array<Pick<GroupStandingInput, 'id' | 'saintName' | 'pts' | 'gd' | 'gf' | 'yellowCards' | 'redCards' | 'played'>>;
+  resolved: boolean;
+}
+
+export interface FirstRoundMatchPreview {
+  matchNumber: number;
+  stage: KnockoutStage;
+  seedA: number;
+  seedB: number;
+  homeTeam: QualificationTeam | null;
+  awayTeam: QualificationTeam | null;
+  isBye: boolean;
+  winnerTeamId: string | null;
+}
+
+export function stagesForTargetSize(targetSize: TargetBracketSize): KnockoutStage[] {
+  if (targetSize === 64) return ['round_of_64', 'round_of_32', 'round_of_16', 'quarter_final', 'semi_final', 'final'];
+  if (targetSize === 32) return ['round_of_32', 'round_of_16', 'quarter_final', 'semi_final', 'final'];
+  if (targetSize === 16) return ['round_of_16', 'quarter_final', 'semi_final', 'final'];
+  if (targetSize === 8) return ['quarter_final', 'semi_final', 'final'];
+  if (targetSize === 4) return ['semi_final', 'final'];
+  return ['final'];
+}
+
+export function isByeMatch(match: {
+  stage: string;
+  home_team_id: string | null;
+  away_team_id: string | null;
+  winner_team_id: string | null;
+}): boolean {
+  return match.stage !== 'group' && Boolean(match.winner_team_id) && (
+    (match.home_team_id !== null && match.away_team_id === null && match.winner_team_id === match.home_team_id) ||
+    (match.away_team_id !== null && match.home_team_id === null && match.winner_team_id === match.away_team_id)
+  );
+}
+
+type NormalizedStandingInput = GroupStandingInput & { isWithdrawn: boolean };
+
+function placeLabel(position: number, best: boolean) {
+  const label = position === 1 ? 'متصدر المجموعة' : position === 2 ? 'وصيف المجموعة' : `المركز ${position}`;
+  return best ? `أفضل فرق ${label}` : label;
+}
+
+function teamMetricKey(team: NormalizedStandingInput, crossGroup = false) {
+  return crossGroup
+    ? `${team.played > 0 ? 1 : 0}:${normalizedPerformanceKey(team)}`
+    : `${team.pts}|${team.gd}|${team.gf}|${team.yellowCards}|${team.redCards}`;
+}
+
+function compareGroupMetrics(a: NormalizedStandingInput, b: NormalizedStandingInput) {
+  return b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || a.yellowCards - b.yellowCards || a.redCards - b.redCards;
+}
+
+function fallbackStandingOrder(a: NormalizedStandingInput, b: NormalizedStandingInput) {
+  return Number(a.isWithdrawn) - Number(b.isWithdrawn)
+    || a.saintName.localeCompare(b.saintName, 'ar')
+    || a.id.localeCompare(b.id);
+}
+
+function rankTiedStandingTeams(
+  teams: NormalizedStandingInput[],
+  scope: string,
+  label: string,
+  penaltyRanks: Map<string, Map<string, number>>,
+  ties: Map<string, TieBreakInfo>,
+  crossGroup = false,
+) {
+  const compare = (a: NormalizedStandingInput, b: NormalizedStandingInput) => crossGroup
+    ? compareNormalizedPerformance(a, b)
+    : compareGroupMetrics(a, b);
+  const metricSorted = [...teams].sort((a, b) => compare(a, b) || fallbackStandingOrder(a, b));
+  const ranked: NormalizedStandingInput[] = [];
+  for (let start = 0; start < metricSorted.length;) {
+    let end = start + 1;
+    while (end < metricSorted.length && teamMetricKey(metricSorted[end], crossGroup) === teamMetricKey(metricSorted[start], crossGroup)) end++;
+    const cluster = metricSorted.slice(start, end);
+    const activeCluster = cluster.filter((team) => !team.isWithdrawn);
+    if (activeCluster.length > 1) {
+      const key = `${scope}:${teamMetricKey(cluster[0], crossGroup)}`;
+      const ranks = penaltyRanks.get(key);
+      const hasEveryRank = activeCluster.every((team) => ranks?.has(team.id));
+      const resolved = Boolean(hasEveryRank && new Set(activeCluster.map((team) => ranks!.get(team.id))).size === activeCluster.length);
+      ties.set(key, {
+        key,
+        label,
+        teams: activeCluster.map(({ id, saintName, pts, gd, gf, yellowCards, redCards, played }) => ({
+          id, saintName, pts, gd, gf, yellowCards, redCards, played,
+        })),
+        resolved,
+      });
+      cluster.sort((a, b) => {
+        if (a.isWithdrawn !== b.isWithdrawn) return Number(a.isWithdrawn) - Number(b.isWithdrawn);
+        if (resolved && !a.isWithdrawn && !b.isWithdrawn) return ranks!.get(a.id)! - ranks!.get(b.id)!;
+        return fallbackStandingOrder(a, b);
+      });
+    }
+    ranked.push(...cluster);
+    start = end;
+  }
+  return ranked;
+}
+
+export function buildKnockoutBracket(params: {
+  standings: readonly GroupStandingInput[];
+  targetSize: TargetBracketSize;
+  penaltyTiebreaks?: readonly PenaltyTiebreakInput[];
+}) {
+  const { standings: rawStandings, targetSize, penaltyTiebreaks = [] } = params;
+  const rows: NormalizedStandingInput[] = rawStandings.map((row) => ({
+    ...row,
+    isWithdrawn: Boolean(row.isWithdrawn),
+  }));
+
+  const eligibleCount = rows.filter((row) => !row.isWithdrawn).length;
+  const withdrawnCount = rows.length - eligibleCount;
+  if (eligibleCount < 2) {
+    return { ok: false as const, error: 'not_enough_qualifiers' as const, eligibleCount, withdrawnCount };
+  }
+  if (eligibleCount <= targetSize / 2) {
+    return { ok: false as const, error: 'target_size_too_large' as const, eligibleCount, withdrawnCount };
+  }
+
+  const penaltyRanks = new Map<string, Map<string, number>>();
+  for (const tiebreak of penaltyTiebreaks) {
+    penaltyRanks.set(tiebreak.key, new Map(tiebreak.rankings.map((ranking) => [ranking.teamId, ranking.rank])));
+  }
+
+  const groups = new Map<string, NormalizedStandingInput[]>();
+  for (const row of rows) {
+    groups.set(row.groupId, [...(groups.get(row.groupId) ?? []), row]);
+  }
+
+  const groupCount = groups.size;
+  const ties = new Map<string, TieBreakInfo>();
+  const groupRankings = [...groups.values()].map((group) =>
+    rankTiedStandingTeams(group, `group:${group[0].groupId}`, `ترتيب ${group[0].groupName}`, penaltyRanks, ties),
+  );
+
+  const desiredCount = Math.min(targetSize, eligibleCount);
+  const maxGroupSize = Math.max(...groupRankings.map((group) => group.length));
+  const selected: Array<{ team: NormalizedStandingInput; qualification: string; groupPosition: number }> = [];
+  let remaining = desiredCount;
+
+  for (let position = 0; remaining > 0 && position < maxGroupSize; position++) {
+    const candidates = groupRankings
+      .map((group) => group[position])
+      .filter((team): team is NormalizedStandingInput => Boolean(team) && !team.isWithdrawn);
+    if (!candidates.length) continue;
+    if (remaining >= candidates.length) {
+      selected.push(...candidates.map((team) => ({
+        team,
+        qualification: placeLabel(position + 1, false),
+        groupPosition: position + 1,
+      })));
+      remaining -= candidates.length;
+    } else {
+      const best = rankTiedStandingTeams(
+        candidates,
+        `best:${position + 1}`,
+        `مقارنة أفضل فرق ${placeLabel(position + 1, false)} (نسبة النقاط وفارق الأهداف لكل مباراة)`,
+        penaltyRanks,
+        ties,
+        true,
+      );
+      selected.push(...best.slice(0, remaining).map((team) => ({
+        team,
+        qualification: placeLabel(position + 1, true),
+        groupPosition: position + 1,
+      })));
+      remaining = 0;
+    }
+  }
+
+  if (remaining > 0) {
+    return { ok: false as const, error: 'not_enough_qualifiers' as const, eligibleCount, withdrawnCount };
+  }
+
+  const qualifiedTeams: QualificationTeam[] = orderQualifiedSeeds(selected.map(({ team, ...meta }) => ({ ...team, ...meta })))
+    .map(({ qualification, ...team }, index) => ({
+      ...team,
+      qualification,
+      seed: index + 1,
+      normalizedPts: Math.round(normalizedPerThree(team.pts, team.played) * 100) / 100,
+      pointsPct: pointsPercentage(team.pts, team.played),
+      gdPerMatch: perMatchRate(team.gd, team.played),
+      gfPerMatch: perMatchRate(team.gf, team.played),
+    }));
+
+  const qualifiedById = new Map(qualifiedTeams.map((team) => [team.id, team]));
+  const tiebreaks = [...ties.values()].filter((tie) => {
+    const selectedTeams = tie.teams
+      .map((team) => qualifiedById.get(team.id))
+      .filter((team): team is QualificationTeam => Boolean(team));
+    if (selectedTeams.length > 0 && selectedTeams.length < tie.teams.length) return true;
+    return tie.key.startsWith('group:') && new Set(selectedTeams.map((team) => team.groupPosition)).size > 1;
+  });
+  const unresolved = tiebreaks.filter((tie) => !tie.resolved);
+
+  const pairings = bracketPairings(qualifiedTeams.length);
+  const stages = stagesForTargetSize(targetSize);
+  const teamBySeed = new Map(qualifiedTeams.map((team) => [team.seed, team]));
+  const firstRoundMatches: FirstRoundMatchPreview[] = pairings.pairs.map(([seedA, seedB], index) => {
+    const homeTeam = teamBySeed.get(seedA) ?? null;
+    const awayTeam = teamBySeed.get(seedB) ?? null;
+    const byeWinner = (homeTeam && !awayTeam) ? homeTeam : (!homeTeam && awayTeam) ? awayTeam : null;
+    return {
+      matchNumber: index + 1,
+      stage: stages[0],
+      seedA,
+      seedB,
+      homeTeam,
+      awayTeam,
+      isBye: Boolean(byeWinner),
+      winnerTeamId: byeWinner?.id ?? null,
+    };
+  });
+
+  return {
+    ok: true as const,
+    targetSize,
+    groupCount,
+    eligibleCount,
+    withdrawnCount,
+    qualifiedCount: qualifiedTeams.length,
+    bracketSize: pairings.size,
+    byes: pairings.byes,
+    byeSeeds: pairings.byeSeeds,
+    stages,
+    firstRoundStage: stages[0],
+    firstRoundMatches,
+    qualifiedTeams,
+    tiebreaks,
+    canExecute: unresolved.length === 0,
+  };
 }
 
 // Extended to Saturday 14 Nov 2026 9:00 pm Cairo (UTC+2); the tournaments row in DB is authoritative

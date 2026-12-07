@@ -27,6 +27,11 @@ begin
   perform t_exec('authenticated', ADM, format('select approve_team(%L)', tm));
   perform t_eq('approved + placed', (select count(*) from players where team_id = tm and pool_status = 'placed'), 4::bigint);
   perform t_eq('generated team now public', t_exec('anon', null, format('select * from public_teams where id = %L', tm)), 1::bigint);
+  perform t_fail('authenticated', USR, format('select set_team_withdrawn(%L, true)', tm), 'forbidden');
+  perform t_exec('authenticated', ADM, format('select set_team_withdrawn(%L, true)', tm));
+  perform t_eq('withdrawn flag persisted', (select is_withdrawn from teams where id = tm), true);
+  perform t_exec('authenticated', ADM, format('select set_team_withdrawn(%L, false)', tm));
+  perform t_eq('reinstated flag persisted', (select is_withdrawn from teams where id = tm), false);
   select id into tm from teams where source = 'automatic' and status = 'pending';
   perform t_fail('authenticated', USR, format('select reject_team(%L, ''x'', true)', tm), 'forbidden');
   perform t_exec('authenticated', ADM, format('select reject_team(%L, ''لا يصلح'', true)', tm));

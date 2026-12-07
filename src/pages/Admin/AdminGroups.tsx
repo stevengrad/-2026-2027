@@ -63,7 +63,8 @@ export default function AdminGroups() {
       const { data, error } = await supabase
         .from('teams')
         .select('id, team_number, saint:saints(name_ar)')
-        .eq('status', 'approved');
+        .eq('status', 'approved')
+        .eq('is_withdrawn', false);
       if (error) throw error;
       return data ?? [];
     },

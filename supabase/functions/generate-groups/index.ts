@@ -26,6 +26,7 @@ Deno.serve(async (req) => {
     .select('id, team_number, saint:saints(id, name_ar, portrait_path)')
     .eq('tournament_id', t.id)
     .eq('status', 'approved')
+    .eq('is_withdrawn', false)
     .order('team_number');
 
   if (e1) return dbError(req, e1.message);

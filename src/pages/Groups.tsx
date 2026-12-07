@@ -20,10 +20,10 @@ export default function Groups() {
         <caption className="sr-only">ترتيب المجموعة {rows[0].group_name}</caption>
         <thead className="text-xs text-ivory/70"><tr><th scope="col" className="w-10 p-2">#</th><th scope="col" className="p-2 text-start">الفريق</th>
           {COLS.map(([k, s, full]) => <th key={k} scope="col" className="p-2"><abbr title={full} className="no-underline">{s}</abbr></th>)}<th scope="col" className="p-2 text-gold">نقاط</th></tr></thead>
-        <tbody>{rows.map((r) => { const q = r.position <= QUALIFY; return (
-          <tr key={r.team_id} className={`border-t border-ivory/10 ${q ? 'bg-gold/[.07]' : ''}`}>
+        <tbody>{rows.map((r) => { const q = !r.is_withdrawn && r.position <= QUALIFY; return (
+          <tr key={r.team_id} className={`border-t border-ivory/10 ${r.is_withdrawn ? 'opacity-65' : q ? 'bg-gold/[.07]' : ''}`}>
             <td className="p-2"><span className={`grid h-6 w-6 place-items-center rounded-full text-xs font-bold ${q ? 'bg-gold text-midnight' : 'bg-ivory/10'}`}>{num(r.position)}</span></td>
-            <td className="p-2 text-start"><div className="flex items-center gap-2"><SaintAvatar name={r.saint_name_ar} path={r.portrait_path} className="h-9 w-7" /><span className="font-heading">{r.saint_name_ar}</span></div></td>
+            <td className="p-2 text-start"><div className="flex items-center gap-2"><SaintAvatar name={r.saint_name_ar} path={r.portrait_path} className="h-9 w-7" /><span className="font-heading">{r.saint_name_ar}</span>{r.is_withdrawn && <span className="rounded bg-danger/20 px-1.5 py-0.5 text-[10px] font-semibold text-danger">منسحب</span>}</div></td>
             {COLS.map(([k]) => <td key={k} className="num p-2">{num(r[k] as number)}</td>)}
             <td className="num p-2 font-heading text-base text-gold">{num(r.pts)}</td></tr>); })}</tbody></table></div>
       <p className="border-t border-ivory/10 px-4 py-2 text-xs text-ivory/60">الترتيب: النقاط ثم فارق الأهداف ثم الأهداف المسجَّلة. المراكز المظلَّلة تتأهل للأدوار الإقصائية.</p>

@@ -2,6 +2,7 @@ import { MatchCard } from '../components/matches/MatchCard';
 import { Empty, ErrorNote, Skeleton } from '../components/ui/States';
 import { usePublicMatches } from '../hooks/useTournament';
 import { dayKey, dayLabel } from '../lib/format';
+import { isByeMatch } from '../lib/tournament';
 import type { PublicMatch } from '../lib/types';
 
 function Days({ list }: { list: PublicMatch[] }) {
@@ -15,7 +16,7 @@ export default function Sunday() {
   const { data, isLoading, isError } = usePublicMatches();
   if (isLoading) return <div className="grid gap-4 md:grid-cols-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-44" />)}</div>;
   if (isError) return <ErrorNote />;
-  const sundays = (data ?? []).filter((m) => m.is_sunday_cairo && m.scheduled_at);   // Africa/Cairo, computed in the database view
+  const sundays = (data ?? []).filter((m) => m.is_sunday_cairo && m.scheduled_at && !isByeMatch(m));   // Africa/Cairo, computed in the database view
   const upcoming = sundays.filter((m) => m.status !== 'completed'), finished = sundays.filter((m) => m.status === 'completed').reverse();
   if (!sundays.length) return <Empty>لا توجد مباريات معلنة حالياً.</Empty>;
   return (<div className="space-y-10">
